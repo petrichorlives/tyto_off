@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TYTO OFF">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>TYTO OFF</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+</style></head><body><canvas id="c"></canvas>
+<script>
+// ---- tweak to match TYTO ----
+const LIT=[255,172,40];   // VFD amber (r,g,b)
+const COLS=80, REVEAL=800, DISSOLVE=700, END=12.4;
+const STAGES=[
+  {at:1.0,lines:["SOURCE","DISCONNECTED"],hold:1200},
+  {at:3.6,lines:["TYTO","POWERING DOWN"],hold:2200,bar:true},
+  {at:7.2,lines:["GOODBYE"],hold:1600}
+];
+// -----------------------------
+const G={};
+("A 01110 10001 10001 11111 10001 10001 10001|B 11110 10001 10001 11110 10001 10001 11110|C 01110 10001 10000 10000 10000 10001 01110|D 11110 10001 10001 10001 10001 10001 11110|E 11111 10000 10000 11110 10000 10000 11111|G 01110 10001 10000 10111 10001 10001 01111|I 01110 00100 00100 00100 00100 00100 01110|N 10001 11001 10101 10011 10001 10001 10001|O 01110 10001 10001 10001 10001 10001 01110|P 11110 10001 10001 11110 10000 10000 10000|R 11110 10001 10001 11110 10100 10010 10001|S 01111 10000 10000 01110 00001 00001 11110|T 11111 00100 00100 00100 00100 00100 00100|U 10001 10001 10001 10001 10001 10001 01110|W 10001 10001 10001 10101 10101 11011 10001|Y 10001 10001 01010 00100 00100 00100 00100").split("|").forEach(s=>{const p=s.split(" ");G[p[0]]=p.slice(1)});
+
+const cv=document.getElementById("c"),ctx=cv.getContext("2d"),RGB=LIT.join(",");
+const ramp=(t,a,b)=>Math.min(1,Math.max(0,(t-a)/(b-a)));
+let W,H,dpr,cell,rows,oy,sprite,T,D,tcells,stars,peaks,NB=26,bx0,maxH,start0,last,raf;
+
+function layout(){
+  dpr=window.devicePixelRatio||1;W=innerWidth;H=innerHeight;
+  cv.width=W*dpr;cv.height=H*dpr;
+  cell=W/COLS;rows=Math.floor(H/cell);oy=(H-rows*cell)/2;
+  const s=Math.ceil(cell*4*dpr);sprite=document.createElement("canvas");sprite.width=sprite.height=s;
+  const g=sprite.getContext("2d"),m=s/2,gr=g.createRadialGradient(m,m,0,m,m,m);
+  gr.addColorStop(0,`rgba(${RGB},.5)`);gr.addColorStop(.35,`rgba(${RGB},.16)`);gr.addColorStop(1,`rgba(${RGB},0)`);
+  g.fillStyle=gr;g.fillRect(0,0,s,s);
+  g.fillStyle=`rgb(${RGB})`;g.beginPath();g.arc(m,m,cell*.36*dpr,0,7);g.fill();
+  g.fillStyle="rgba(255,235,190,.55)";g.beginPath();g.arc(m,m,cell*.17*dpr,0,7);g.fill();
+}
+
+function build(st,t){
+  const out=[],nl=st.lines.length,total=nl*7+(nl-1)*3+(st.bar?6:0);
+  let r=Math.round(rows*.4-total/2);
+  for(const line of st.lines){
+    let c0=Math.floor((COLS-(line.length*6-1))/2);
+    for(const ch of line){
+      const g=G[ch];
+      if(g)g.forEach((row,y)=>{for(let x=0;x<5;x++)if(row[x]==="1"){const c=c0+x;
+        out.push({c,r:r+y,on:t+(c/COLS)*REVEAL+Math.random()*50,off:t+REVEAL+st.hold+Math.random()*DISSOLVE})}});
+      c0+=6;
+    }
+    r+=10;
+  }
+  if(st.bar){const BW=56,b0=Math.floor((COLS-BW)/2);
+    for(let x=0;x<BW;x++)for(let y=0;y<2;y++)
+      out.push({c:b0+x,r:r+1+y,on:t+REVEAL*.5+(x/BW)*REVEAL*.6,off:t+REVEAL+(1-x/BW)*(st.hold-250)+Math.random()*40});
+  }
+  return out;
+}
+
+function put(c,r,v){c=Math.round(c);r=Math.round(r);
+  if(c>=0&&c<COLS&&r>=0&&r<rows){const k=r*COLS+c;if(v>T[k])T[k]=v}}
+
+function begin(){
+  cancelAnimationFrame(raf);layout();
+  const n=COLS*rows;T=new Float32Array(n);D=new Float32Array(n);
+  start0=performance.now();last=start0;
+  tcells=[];STAGES.forEach(s=>tcells.push(...build(s,start0+s.at*1000)));
+  bx0=Math.floor((COLS-(NB*3-1))/2);maxH=Math.round(rows*.24);peaks=new Float32Array(NB);
+  stars=[];const ns=Math.round(COLS*rows/55);
+  for(let i=0;i<ns;i++)stars.push({c:Math.floor(Math.random()*COLS),r:Math.floor(Math.random()*rows),ph:Math.random()*6.28,sp:1.5+Math.random()*3,big:Math.random()<.28});
+  raf=requestAnimationFrame(tick);
+}
+
+function tick(now){
+  const dt=Math.min(now-last,60),ds=dt/1000;last=now;const t=(now-start0)/1000;
+  T.fill(0);
+  const cx=(COLS-1)/2,cy=rows*.4;
+
+  // glimmering stars (dim while powering down, burst back for GOODBYE)
+  const gs=Math.max(0,.8*ramp(t,0,1.2)-.4*ramp(t,3.4,6.4)+.6*ramp(t,6.4,7.6)-ramp(t,9.6,10.4));
+  for(const s of stars){
+    const tw=.5+.5*Math.sin(t*s.sp+s.ph),v=gs*(.12+.88*tw*tw*tw)*.85;
+    put(s.c,s.r,v);
+    if(s.big&&tw>.8){const x=gs*.5*(tw-.8)*5;put(s.c-1,s.r,x);put(s.c+1,s.r,x);put(s.c,s.r-1,x);put(s.c,s.r+1,x)}
+  }
+
+  // visualizer bars: dance, lose signal, idle, then ripple for goodbye
+  const lost=t>2.2&&t<3.4,ripple=t>=7.2;
+  const env=ripple?.45*ramp(t,7.2,8)*(1-ramp(t,9.6,10.6)):ramp(t,.3,1)*(1-ramp(t,2.2,3.4));
+  const baseF=1-ramp(t,9.6,10.6);
+  for(let b=0;b<NB;b++){
+    let lv=ripple?.5+.5*Math.sin(t*2.4-b*.5):(.5+.5*Math.sin(t*(2.1+b*.37)+b*1.7))*(.55+.45*Math.sin(t*(1.3+b*.21)+b*.9));
+    lv*=.6+.4*Math.cos((b-NB/2)/NB*Math.PI);
+    if(lost&&Math.random()<.22)lv=Math.random();
+    const h=Math.round(lv*env*maxH),c0=bx0+b*3;
+    peaks[b]=Math.max(h,peaks[b]-8*ds);
+    for(let y=0;y<h;y++){const v=.55+.45*(y+1)/h;put(c0,rows-1-y,v);put(c0+1,rows-1-y,v)}
+    const p=Math.round(peaks[b]);if(p>h&&p>0){put(c0,rows-p,1);put(c0+1,rows-p,1)}
+    if(t>.3){const base=(.2+.12*Math.sin(t*2+b))*baseF;put(c0,rows-1,base);put(c0+1,rows-1,base)}
+  }
+
+  // waveform: wobbles, glitches, flatlines, collapses to centre
+  if(t>.6&&t<7.3){
+    const we=ramp(t,.6,1.2)*(1-ramp(t,3.4,6.2)),hw=COLS/2*(t<6.8?1:1-ramp(t,6.8,7.3));
+    const A=3.2*we*(lost?.6+Math.random()*1.4:1),iw=.3+.25*we,rw=rows*.66;let py=null;
+    for(let c=0;c<COLS;c++){
+      if(Math.abs(c-cx)>hw)continue;
+      const y=rw+A*Math.sin(c*.28+t*7)*(.6+.4*Math.sin(c*.07-t*1.3)),a=py===null?y:py;
+      for(let r=Math.round(Math.min(a,y));r<=Math.round(Math.max(a,y));r++)put(c,r,iw);
+      py=y;
+    }
+  }
+
+  // sound-wave rings radiating from GOODBYE
+  if(t>7.4&&t<10.6){
+    for(let k=0;k<4;k++){
+      const R=(t-7.4-k*.9)*16;if(R<=0||R>COLS*.6)continue;
+      const a=.7*(1-R/(COLS*.6))*(1-ramp(t,9.8,10.6));
+      for(let r=0;r<rows;r++)for(let c=0;c<COLS;c++){
+        const e=Math.abs(Math.hypot(c-cx,r-cy)-R);if(e<.8)put(c,r,a*(1-e/.8));
+      }
+    }
+  }
+
+  // CRT-style collapse to a dot, then dark
+  const tc=t-10.4;
+  if(tc>0&&tc<1.3){
+    const rc=Math.round(cy);
+    if(tc<.6){const hw=COLS/2*Math.pow(1-tc/.6,2);for(let c=0;c<COLS;c++)if(Math.abs(c-cx)<=hw)put(c,rc,1)}
+    else{const v=1-ramp(tc,.6,1.3);put(Math.floor(cx),rc,v);put(Math.ceil(cx),rc,v)}
+  }
+
+  // text
+  for(const d of tcells)if(now>=d.on&&now<d.off)put(d.c,d.r,now-d.on<220?(Math.random()<.72?1:.3):1);
+
+  // phosphor smoothing + draw
+  const ka=1-Math.exp(-dt/25),kd=1-Math.exp(-dt/95);
+  const amb=ramp(t,0,.6)*(1-ramp(t,11,12.2));
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.globalAlpha=1;ctx.fillStyle="#000";ctx.fillRect(0,0,W,H);
+  if(amb>0){
+    ctx.fillStyle=`rgba(${RGB},${.06*amb})`;ctx.beginPath();
+    for(let r=0;r<rows;r++)for(let c=0;c<COLS;c++){const x=(c+.5)*cell,y=oy+(r+.5)*cell;ctx.moveTo(x+cell*.28,y);ctx.arc(x,y,cell*.28,0,7)}
+    ctx.fill();
+  }
+  const sz=cell*4;let live=0;
+  for(let k=0;k<T.length;k++){
+    const d=D[k]+(T[k]-D[k])*(T[k]>D[k]?ka:kd);D[k]=d;
+    if(d>.02){live++;ctx.globalAlpha=d;ctx.drawImage(sprite,((k%COLS)+.5)*cell-sz/2,oy+(((k/COLS)|0)+.5)*cell-sz/2,sz,sz)}
+  }
+  ctx.globalAlpha=1;
+  if(t>END&&live===0){ctx.fillStyle="#000";ctx.fillRect(0,0,W,H);return}
+  raf=requestAnimationFrame(tick);
+}
+
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)begin()});
+addEventListener("resize",begin);
+let lt=0;addEventListener("pointerdown",()=>{const n=Date.now();if(n-lt<350)begin();lt=n});
+begin();
+</script></body></html>
