@@ -142,24 +142,49 @@ setInterval(()=>{if(live){pos=Math.min(DUR,pos+250);paint()}},250);
 /* ---- VFD screens ---- */
 const gl=$('#gl'),at=$('#at'),ag=$('#ag'),vf=$('#vf'),vt=$('#vt'),vs=$('#vs'),vl=$('#vl'),vb=$('#vb'),vg=$('#vg');
 const sweep=el=>{el.classList.remove('st');void el.offsetWidth;el.classList.add('st')};
+const VFD="'TytoVFD','Doto','DotGothic16',monospace";
+/* hidden probe: measures the real text width with the loaded font, so text never overflows its screen */
+const probe=document.createElement('i');probe.setAttribute('aria-hidden','true');
+probe.style.cssText='position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;pointer-events:none;font-style:normal;letter-spacing:0';
+vf.appendChild(probe);
+let vfdFF='';
+function tw(t,fs,ls,w){if(!vfdFF)vfdFF=getComputedStyle(at).fontFamily||VFD;probe.style.fontFamily=vfdFF;probe.style.fontWeight=w||800;probe.style.fontSize=fs+'px';probe.style.letterSpacing=(ls||0)+'em';probe.textContent=t;return probe.offsetWidth}
+function fitW(t,maxW,maxFs,ls,w){let fs=Math.round(maxFs);while(fs>8&&tw(t,fs,ls,w)>maxW)fs--;return fs}
 
-function small(txt,fs,ls){at.style.opacity=1;at.style.fontSize=fs+'px';at.style.letterSpacing=ls+'em';at.textContent=txt;sweep(ag)}
+function fitSmall(){
+  const t=at.textContent;if(!t||!at.dataset.fs)return;
+  let fs=fitW(t,art.clientWidth-12,+at.dataset.fs,+at.dataset.ls);
+  while(fs>8&&fs*1.3>art.clientHeight-10)fs--;
+  at.style.fontSize=fs+'px';
+}
+function small(txt,fs,ls){at.dataset.fs=fs;at.dataset.ls=ls;at.style.opacity=1;at.style.letterSpacing=ls+'em';at.textContent=txt;fitSmall();sweep(ag)}
 
-function measure(t){
-  vt.style.fontSize='';vt.textContent=t;
-  const max=vf.clientWidth*.86;let fs=56;vt.style.fontSize=fs+'px';
-  while(vt.scrollWidth>max&&fs>18){fs--;vt.style.fontSize=fs+'px'}
+let curFs=56;
+function measure(t,reserve){
+  curFs=fitW(t,vf.clientWidth*.88,56,.22);
+  const budget=vf.clientHeight-8-(reserve||0);
+  while(curFs>18&&curFs*1.32>budget)curFs--;
+  vt.dataset.t=t;vt.dataset.res=reserve||0;
+}
+function refit(){
+  if(!vt.dataset.t)return;
+  const avail=vf.clientHeight-8;
+  const other=()=>{let h=0;for(const e of [vs,vl,vb]){if(getComputedStyle(e).display==='none')continue;const s=getComputedStyle(e);h+=e.offsetHeight+(parseFloat(s.marginTop)||0)+(parseFloat(s.marginBottom)||0)}return h};
+  while(curFs>18&&vt.offsetHeight+other()>avail){curFs--;vt.style.fontSize=curFs+'px'}
 }
 function pageStart(t,sub){
+  if(vt.dataset.t!==t)measure(t,0);
   vf.style.transition='';vf.classList.remove('on');void vf.offsetWidth;
-  vt.style.fontSize='';vt.textContent=t;const fs=vt.style.fontSize;
+  vt.textContent=t;const fs=curFs+'px';
   vf.classList.add('on');sweep(vg);
   vt.innerHTML='';vt.style.fontSize=fs;vs.textContent=sub||'';vl.innerHTML='';vb.style.display='none';
+  refit();
 }
 async function typeIn(t,ms=100){for(const c of t){const b=document.createElement('b');b.textContent=c;vt.appendChild(b);await sleep(ms)}}
-async function typ(t,hold,sub){measure(t);pageStart(t,sub);await typeIn(t);await sleep(hold)}
-function row(k,v){const d=document.createElement('div');d.textContent=k+' ';const b=document.createElement('b');b.textContent=v;d.appendChild(b);vl.appendChild(d)}
-function barDrain(){const b=vb.firstElementChild;vb.style.display='block';b.style.transition='none';b.style.width='100%';void b.offsetWidth;b.style.transition='';requestAnimationFrame(()=>{b.style.width='0'})}
+async function typ(t,hold,sub,reserve){measure(t,reserve);pageStart(t,sub);await typeIn(t);await sleep(hold)}
+function row(k,v){const d=document.createElement('div');d.textContent=k+' ';const b=document.createElement('b');b.textContent=v;d.appendChild(b);vl.appendChild(d);refit()}
+function barDrain(){const b=vb.firstElementChild;vb.style.display='block';b.style.transition='none';b.style.width='100%';void b.offsetWidth;b.style.transition='';requestAnimationFrame(()=>{b.style.width='0'});refit()}
+document.fonts&&document.fonts.addEventListener&&document.fonts.addEventListener('loadingdone',()=>{fitSmall();if(vt.dataset.t&&vf.classList.contains('on')){measure(vt.dataset.t,+vt.dataset.res||0);vt.style.fontSize=curFs+'px';refit()}});
 function collapse(panel,delay,lineDur,fadeDur){
   setTimeout(()=>{
     const el=document.createElement('i');el.className='offl';panel.appendChild(el);
@@ -172,6 +197,7 @@ function collapse(panel,delay,lineDur,fadeDur){
 
 /* ---- boot-down sequence ---- */
 let alive=true;
+const fontsReady=(async()=>{try{await Promise.race([document.fonts.ready,sleep(1500)]);await Promise.race([document.fonts.load('800 56px TytoVFD'),sleep(800)])}catch(e){}})();
 async function run(){
   // normal on state: idle dot sweep on the small screen
   await sleep(40);sweep(ag);
@@ -189,13 +215,14 @@ async function run(){
   gl.classList.add('bt');at.style.opacity=0;
   await sleep(500);if(!alive)return;
 
-  // 3. SOURCE / DISCONNECTED
+  // 3. SOURCE / DISCONNECTED (wait for the screen font first, so the text is measured correctly)
+  await fontsReady;if(!alive)return;
   small('SOURCE',26,.24);
   await typ('DISCONNECTED',1450,'SOURCE');if(!alive)return;
 
   // 4. TYTO / POWERING DOWN + self-test off + bar drains
   small('POWER',26,.24);
-  await typ('TYTO',120,'POWERING DOWN');if(!alive)return;
+  await typ('TYTO',120,'POWERING DOWN',100);if(!alive)return;
   for(const k of ['OPTICS','DRIVE','VFD','TUNER']){row(k,'OFF');await sleep(230);if(!alive)return}
   barDrain();
   await sleep(1750);if(!alive)return;
